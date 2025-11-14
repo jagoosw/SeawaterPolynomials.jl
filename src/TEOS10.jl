@@ -95,7 +95,7 @@ const R₀₃ =  6.4326772569e-02
 const R₀₄ =  1.5616995503e-02
 const R₀₅ = -1.7243708991e-03
 
-@inline r₀(ζ) = (((((R₀₅ * ζ + R₀₄) * ζ + R₀₃) * ζ + R₀₂) * ζ + R₀₁) * ζ + R₀₀) * ζ
+@inline r₀(ζ::FT) where FT = (((((FT(R₀₅) * ζ + FT(R₀₄)) * ζ + FT(R₀₃)) * ζ + FT(R₀₂)) * ζ + FT(R₀₁)) * ζ + FT(R₀₀)) * ζ
 
 #####
 ##### Density anomaly fit
