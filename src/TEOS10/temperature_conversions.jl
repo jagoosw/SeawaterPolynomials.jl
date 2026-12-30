@@ -257,18 +257,41 @@ Direct translation of `gsw_ct_from_pt` of https://github.com/TEOS-10/GSW-C.
 """
 @inline function θ_from_θᴾ(Sᴬ, θᴾ)
     Sᴬ, θᴾ = map(float, promote(Sᴬ, θᴾ))
-    FT = typeof(Sᴬ)
+    return θᴾ + conservative_temperature_departure(Sᴬ, θᴾ)
+end
+
+# The powers of two that scale the potential temperature in `conservative_temperature_departure`
+const departure_temperature_scale = 32
+const departure_scale_ratio = departure_temperature_scale * rT
+
+"""
+    conservative_temperature_departure(Sᴬ, θᴾ)
+
+Return ``θ - θᴾ``, the departure of the conservative temperature from the potential temperature, for `Sᴬ` and
+`θᴾ` of the same float type.
+
+``θ = h⁰ / cᵖ⁰`` is within a few percent of ``θᴾ``, so a float type resolves ``θ - θᴾ`` far more finely than
+``h⁰``, and the rounding of the coefficients of ``h⁰``, which is the same in every evaluation, no longer shifts
+``θ``: in single precision the sum of ``h⁰`` is 10⁻⁷ ``θᴾ`` too large. The part ``cᵖ⁰ θᴾ`` is therefore removed
+from the term of ``h⁰`` that is linear in ``θᴾ`` before the polynomial is summed. The polynomial is written in
+``θᴾ / 32``, which a binary float type forms without rounding, with the coefficients of the TEOS-10 variable
+``y = θᴾ / 40`` rescaled.
+"""
+@inline function conservative_temperature_departure(Sᴬ::FT, θᴾ::FT) where FT
     cᵖ⁰ = teos10_reference_heat_capacity
+    r  = departure_scale_ratio
     x² = FT(rS) * Sᴬ
     x  = sqrt(x²)
-    y  = θᴾ * FT(rT)
+    y  = θᴾ / departure_temperature_scale
 
-    hᵂ = FT(h₀₀) + y*(FT(h₀₁) + y*(FT(h₀₂) + y*(FT(h₀₃) + y*(FT(h₀₄) + y*(FT(h₀₅) + y*(FT(h₀₆) + y*FT(h₀₇)))))))
+    # Water part, less cᵖ⁰ θᴾ = 32 cᵖ⁰ y
+    hᵂ = FT(h₀₀) + y*(FT(h₀₁*r - departure_temperature_scale*cᵖ⁰) + y*(FT(h₀₂*r^2) + y*(FT(h₀₃*r^3) + y*(FT(h₀₄*r^4) +
+         y*(FT(h₀₅*r^5) + y*(FT(h₀₆*r^6) + y*FT(h₀₇*r^7)))))))
 
     # Saline part as a polynomial in x whose xⁱ-coefficient hᵢ is a polynomial in y
-    h₂ = FT(h₂₀) + y*(FT(h₂₁) + y*(FT(h₂₂) + y*(FT(h₂₃) + y*(FT(h₂₄) + y*(FT(h₂₅) + y*FT(h₂₆))))))
-    h₃ = FT(h₃₀) + y*(FT(h₃₁) + y*(FT(h₃₂) + y*(FT(h₃₃) + y*FT(h₃₄))))
-    h₄ = FT(h₄₀) + y*(FT(h₄₁) + y*(FT(h₄₂) + y*(FT(h₄₃) + y*(FT(h₄₄) + y*FT(h₄₅)))))
+    h₂ = FT(h₂₀) + y*(FT(h₂₁*r) + y*(FT(h₂₂*r^2) + y*(FT(h₂₃*r^3) + y*(FT(h₂₄*r^4) + y*(FT(h₂₅*r^5) + y*FT(h₂₆*r^6))))))
+    h₃ = FT(h₃₀) + y*(FT(h₃₁*r) + y*(FT(h₃₂*r^2) + y*(FT(h₃₃*r^3) + y*FT(h₃₄*r^4))))
+    h₄ = FT(h₄₀) + y*(FT(h₄₁*r) + y*(FT(h₄₂*r^2) + y*(FT(h₄₃*r^3) + y*(FT(h₄₄*r^4) + y*FT(h₄₅*r^5)))))
 
     hˢ = x² * (h₂ + x*(h₃ + x*(h₄ + x*(FT(h₅₀) + x*(FT(h₆₀) + x*FT(h₇₀))))))
 
@@ -417,7 +440,8 @@ Direct translation of `gsw_pt_from_ct` of https://github.com/TEOS-10/GSW-C.
     dθᴾdθ = (dνdθ - dδdθ * θᴾ) / δ
 
     # Modified Newton–Raphson on θ_from_θᴾ(Sᴬ, θᴾ) = θ, with ∂θᴾ/∂θ re-evaluated at the midpoint of the first step
-    Δθ  = θ_from_θᴾ(Sᴬ, θᴾ) - θ
+    # θ_from_θᴾ(Sᴬ, θᴾ) - θ, summed from the two small differences that make it up
+    Δθ  = (θᴾ - θ) + conservative_temperature_departure(Sᴬ, θᴾ)
     θᴾⁿ = θᴾ
     θᴾ  = θᴾⁿ - Δθ * dθᴾdθ
 
@@ -425,7 +449,7 @@ Direct translation of `gsw_pt_from_ct` of https://github.com/TEOS-10/GSW-C.
     dθᴾdθ = - FT(cᵖ⁰) / ((θᴾᵐ + FT(T₀)) * zero_pressure_gibbs_curvature(Sᴬ, θᴾᵐ))
 
     θᴾ  = θᴾⁿ - Δθ * dθᴾdθ
-    Δθ  = θ_from_θᴾ(Sᴬ, θᴾ) - θ
+    Δθ  = (θᴾ - θ) + conservative_temperature_departure(Sᴬ, θᴾ)
     θᴾⁿ = θᴾ
     θᴾ  = θᴾⁿ - Δθ * dθᴾdθ
 
